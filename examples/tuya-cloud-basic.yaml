@@ -1,0 +1,65 @@
+# Minimal tuya_cloud device: one relay, controllable from Home Assistant and the Smart Life app.
+#
+# Before flashing: copy secrets.example.yaml to secrets.yaml and fill it in, and replace
+# product_id with your product's PID from the Tuya IoT platform.
+
+esphome:
+  name: tuya-relay
+  project:
+    name: example.tuya-relay
+    version: "1.0.0" # also reported to Tuya as the firmware version
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+    version: 5.5.6 # tuya_cloud needs ESP-IDF 5.x
+
+logger:
+
+api:
+  encryption:
+    key: !secret api_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+external_components:
+  # From GitHub instead: - source: github://<owner>/<repo>
+  - source:
+      type: local
+      path: ../components
+    components: [tuya_cloud]
+
+switch:
+  - platform: gpio
+    id: relay
+    name: Relay
+    pin: GPIO4
+    restore_mode: RESTORE_DEFAULT_OFF
+
+tuya_cloud:
+  product_id: "abcd1234efgh5678" # replace with your PID
+  uuid: !secret tuya_uuid
+  auth_key: !secret tuya_auth_key
+  datapoints:
+    - dp_id: 1 # the product's on/off DP
+      switch: relay
+
+binary_sensor:
+  - platform: tuya_cloud
+    type: connected
+    name: Tuya connected
+
+text_sensor:
+  - platform: tuya_cloud
+    type: status
+    name: Tuya status
+  - platform: tuya_cloud
+    type: bind_url
+    name: Tuya bind URL

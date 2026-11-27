@@ -1,0 +1,182 @@
+# Every tuya_cloud feature in one device. DP ids are examples: use the ids your product
+# defines on the Tuya IoT platform (Product > Function definition).
+
+esphome:
+  name: tuya-full
+  project:
+    name: example.tuya-full
+    version: "1.0.0"
+
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+    version: 5.5.6 # tuya_cloud needs ESP-IDF 5.x
+
+logger:
+
+api:
+  encryption:
+    key: !secret api_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+web_server:
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+external_components:
+  # From GitHub instead: - source: github://<owner>/<repo>
+  - source:
+      type: local
+      path: ../components
+    components: [tuya_cloud]
+
+# ---------------------------------------------------------------- hardware entities
+switch:
+  - platform: gpio
+    id: relay
+    name: Relay
+    pin: GPIO4
+    restore_mode: RESTORE_DEFAULT_OFF
+
+binary_sensor:
+  - platform: gpio
+    id: door
+    name: Door
+    device_class: door
+    pin:
+      number: GPIO5
+      mode: INPUT_PULLUP
+      inverted: true
+  - platform: tuya_cloud
+    type: connected
+    name: Tuya connected
+  - platform: tuya_cloud
+    type: activated
+    name: Tuya activated
+
+sensor:
+  - platform: internal_temperature
+    id: chip_temperature
+    name: Chip temperature
+    filters:
+      - delta: 0.5 # avoid reporting every tiny change to the cloud
+
+number:
+  - platform: template
+    id: target_temp
+    name: Target temperature
+    min_value: 5
+    max_value: 35
+    step: 0.5
+    optimistic: true
+    restore_value: true
+
+select:
+  - platform: template
+    id: mode
+    name: Mode
+    options: [eco, comfort, boost] # index 0, 1, 2 = Tuya enum values 0, 1, 2
+    optimistic: true
+    restore_value: true
+
+text_sensor:
+  - platform: version
+    id: firmware_version
+    name: Firmware
+  - platform: tuya_cloud
+    type: status
+    name: Tuya status
+  - platform: tuya_cloud
+    type: bind_url
+    name: Tuya bind URL
+  - platform: tuya_cloud
+    type: device_id
+    name: Tuya device ID
+
+output:
+  - platform: ledc
+    id: lamp_pwm
+    pin: GPIO6
+
+# A light is not a first-class link (it uses two DPs), so it is wired with
+# on_datapoint and tuya_cloud.report.
+light:
+  - platform: monochromatic
+    id: lamp
+    name: Lamp
+    output: lamp_pwm
+    on_state:
+      - tuya_cloud.report:
+          dp_id: 20
+          type: bool
+          value: !lambda "return id(lamp).current_values.is_on();"
+      - tuya_cloud.report:
+          dp_id: 22
+          type: int
+          value: !lambda "return (int32_t) (id(lamp).current_values.get_brightness() * 1000);"
+
+button:
+  - platform: template
+    name: Remove Tuya binding
+    entity_category: config
+    on_press:
+      - tuya_cloud.unbind
+
+# ---------------------------------------------------------------- tuya_cloud
+tuya_cloud:
+  product_id: "abcd1234efgh5678" # replace with your PID
+  uuid: !secret tuya_uuid
+  auth_key: !secret tuya_auth_key
+  log_level: INFO
+  datapoints:
+    - dp_id: 1
+      switch: relay
+    - dp_id: 101
+      binary_sensor: door
+    - dp_id: 102
+      sensor: chip_temperature
+      multiply: 10 # 21.4 °C -> 214 (a Tuya value DP with scale 1)
+    - dp_id: 103
+      number: target_temp
+      multiply: 10
+    - dp_id: 104
+      select: mode
+    - dp_id: 105
+      text_sensor: firmware_version
+  on_datapoint:
+    - dp_id: 20 # lamp on/off
+      type: bool
+      then:
+        - if:
+            condition:
+              lambda: "return x;"
+            then:
+              - light.turn_on: lamp
+            else:
+              - light.turn_off: lamp
+    - dp_id: 22 # lamp brightness 10..1000
+      type: int
+      then:
+        - light.turn_on:
+            id: lamp
+            brightness: !lambda "return x / 1000.0f;"
+  on_bind_start:
+    - logger.log:
+        format: "Pair this device with the Smart Life app: %s"
+        args: ["x.c_str()"]
+  on_activated:
+    - logger.log:
+        format: "Paired, Tuya device id %s"
+        args: ["x.c_str()"]
+  on_connected:
+    - logger.log: "Tuya cloud connected"
+  on_disconnected:
+    - logger.log: "Tuya cloud disconnected"
+  on_reset:
+    - logger.log: "Removed from the Tuya app, rebooting into pairing mode"
